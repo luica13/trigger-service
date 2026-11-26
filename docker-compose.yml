@@ -1,0 +1,57 @@
+# Local stack: Postgres + RabbitMQ + the app.
+#   docker compose up -d --build          # everything
+#   docker compose up -d postgres rabbitmq # only infra, run the app from your IDE
+#
+# Values come from .env (see .env.example); defaults match application.properties.
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: buildtrigger
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d buildtrigger"]
+      interval: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-trigger}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-trigger}
+      RABBITMQ_DEFAULT_VHOST: /trigger
+    ports:
+      - "5672:5672"
+      - "15672:15672" # management UI: http://localhost:15672
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      # Inside Docker, services reach each other by service name, not localhost
+      DB_URL: jdbc:postgresql://postgres:5432/buildtrigger
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-trigger}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-trigger}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?Set GITHUB_TOKEN in .env or your shell}
+    ports:
+      - "8084:8084"
+
+volumes:
+  postgres-data:
